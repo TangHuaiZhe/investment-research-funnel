@@ -85,9 +85,13 @@ def main():
  cfg=json.loads(Path(a.config).read_text()); raw=Path(a.input).read_bytes()
  with open(a.input,encoding='utf-8-sig',newline='') as f: rows=list(csv.DictReader(f))
  if not rows: raise SystemExit('Empty input: refusing to publish an empty scan')
- if any(r.get('source','').startswith('AKShare/') for r in rows):
-  meta=json.loads(Path(a.input).with_suffix('.meta.json').read_text())
-  if meta.get('provider')!='akshare' or meta.get('status')!='complete' or meta.get('partial') or meta.get('as_of')!=a.as_of or meta.get('input_sha256')!=hashlib.sha256(raw).hexdigest(): raise SystemExit('Incomplete, partial or mismatched AKShare snapshot')
+ if any((r.get('source') or '').startswith(('AKShare/', 'AKShare:')) for r in rows):
+  meta_path = Path(a.input).with_suffix('.meta.json')
+  try:
+   meta = json.loads(meta_path.read_text())
+  except (OSError, ValueError) as exc:
+   raise SystemExit('Missing or unreadable AKShare metadata') from exc
+  if meta.get('provider')!='akshare' or meta.get('status')!='complete' or meta.get('partial') is not False or meta.get('as_of')!=a.as_of or meta.get('input_sha256')!=hashlib.sha256(raw).hexdigest(): raise SystemExit('Incomplete, partial or mismatched AKShare snapshot')
  if not a.demo and any(r.get('source','').startswith('SYNTHETIC') for r in rows): raise SystemExit('Synthetic data requires --demo')
  history=json.loads(Path(a.history).read_text()) if a.history and Path(a.history).exists() else {}
  result=run(rows,cfg,iso(a.as_of),history); result['demo']=a.demo; result['input_sha256']=hashlib.sha256(raw).hexdigest(); result['config']=cfg

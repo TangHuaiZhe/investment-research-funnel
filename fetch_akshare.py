@@ -116,23 +116,27 @@ def market_quotes(provider):
     except (ConnectionError, Timeout):
         if not callable(getattr(provider.ak, 'stock_zh_a_spot_tx', None)):
             raise
-        frame = provider.call(['stock_zh_a_spot_tx'])
-        required(frame, ['code', 'name', 'zxj', 'zsz', 'turnover', 'pn'])
-        quotes = frame[['code', 'name', 'zxj', 'zsz', 'turnover', 'pn']].rename(columns={
-            'code': '代码', 'name': '名称', 'zxj': '最新价',
-            'zsz': '总市值', 'turnover': '成交额', 'pn': '市净率',
-        })
-        symbols = quotes['代码'].str.extract(r'^(sh|sz|bj)([0-9]{6})$')
-        if symbols.isna().any().any() or any(
-            prefix.upper() != exchange(ticker) for prefix, ticker in symbols.itertuples(index=False, name=None)
-        ):
-            raise RuntimeError('Invalid Tencent A-share symbols')
-        quotes['代码'] = symbols[1]
-        # Tencent rounds market cap to 0.01 hundred million yuan and turnover to 10,000 yuan.
-        quotes['总市值'] = pd.to_numeric(quotes['总市值'], errors='coerce') * 100_000_000
-        quotes['成交额'] = pd.to_numeric(quotes['成交额'], errors='coerce') * 10_000
-        return quotes, 'Tencent'
+        return normalize_tencent_quotes(provider.call(['stock_zh_a_spot_tx'])), 'Tencent'
     return quotes, 'Eastmoney'
+
+
+def normalize_tencent_quotes(frame):
+    required(frame, ['code', 'name', 'zxj', 'zsz', 'turnover', 'pn'])
+    quotes = frame[['code', 'name', 'zxj', 'zsz', 'turnover', 'pn']].rename(columns={
+        'code': '代码', 'name': '名称', 'zxj': '最新价',
+        'zsz': '总市值', 'turnover': '成交额', 'pn': '市净率',
+    })
+    symbols = quotes['代码'].str.extract(r'^(sh|sz|bj)([0-9]{6})$')
+    if symbols.isna().any().any() or any(
+        prefix.upper() != exchange(ticker) for prefix, ticker in symbols.itertuples(index=False, name=None)
+    ):
+        raise RuntimeError('Invalid Tencent A-share symbols')
+    quotes['代码'] = symbols[1]
+    # Tencent rounds market cap to 0.01 hundred million yuan and turnover to 10,000 yuan.
+    quotes['总市值'] = pd.to_numeric(quotes['总市值'], errors='coerce') * 100_000_000
+    quotes['成交额'] = pd.to_numeric(quotes['成交额'], errors='coerce') * 10_000
+    return quotes
+
 
 def run(args,ak):
     today=datetime.now(ZoneInfo('Asia/Shanghai'))
@@ -143,7 +147,12 @@ def run(args,ak):
     required(cal,['trade_date'])
     sessions=sorted({day(d) for d in cal['trade_date'] if day(d) and day(d)<=asof})
     if not sessions or sessions[-1]!=asof: raise RuntimeError('Not a current CN trading day; refusing to stamp stale spot data')
-    session=sessions[-1]
+    collect_snapshot(args, p, asof, sessions, lambda: market_quotes(p))
+
+
+def collect_snapshot(args, p, asof, sessions, get_quotes, *, history_source="Eastmoney"):
+    """Collect from an explicit quote snapshot after the caller establishes its session."""
+    session = sessions[-1]
     inc=IncrementalCache(p,Path(args.cache)/'incremental',args.financial_ttl_days,args.force_refresh)
     year=asof.year-1 if (asof.month,asof.day)>=(5,1) else asof.year-2
     period=date(year,12,31); prior=date(year-1,12,31)
@@ -152,7 +161,7 @@ def run(args,ak):
         df=p.call(['stock_yjbb_em','stock_zh_a_yjbb_em'],cache_key=f'earnings-{per}',ttl=86400 if per==period else 86400*14,date=per.strftime('%Y%m%d'))
         return index_rows(required(df,cols),'股票代码')
     annual=earnings(period); previous=earnings(prior)
-    quotes, quote_source = market_quotes(p)
+    quotes, quote_source = get_quotes()
     quotes=index_rows(required(quotes,['代码','名称','总市值','市净率','最新价','成交额']),'代码')
     if len(quotes)<args.min_universe: raise RuntimeError('Quote coverage below threshold')
     annual = disclosed_earnings(annual, period, asof)
@@ -192,14 +201,14 @@ def run(args,ak):
             # Eastmoney dynamic PE is not TTM. Derive annual PE from disclosed annual net profit only if explicit field exists.
             profit=number(f.get('净利润-净利润'))
             pe=cap/profit if profit is not None and profit>0 else None
-            rows.append(dict(ticker=ex+'.'+c,issuer_id=ex+'.'+c,name=name,market='CN',sector=str(sector),quote_date=str(session),filing_date=str(max(ann,cfdate,prev_ann if prior_growth is not None else ann)),period_end=str(period),market_cap_cny=cap,adv20_cny=adv,status='normal',governance='unknown',source=f'AKShare: Eastmoney earnings, cash flow and unadjusted bars; {quote_source} closing spot; PE=annual not TTM',pe=pe,pb=number(q['市净率']),fcf_yield=fcf,roe=ratio(f['净资产收益率']),revenue_yoy=ratio(f['营业总收入-同比增长']),profit_yoy=ratio(f['净利润-同比增长']),prior_profit_yoy=prior_growth))
+            rows.append(dict(ticker=ex+'.'+c,issuer_id=ex+'.'+c,name=name,market='CN',sector=str(sector),quote_date=str(session),filing_date=str(max(ann,cfdate,prev_ann if prior_growth is not None else ann)),period_end=str(period),market_cap_cny=cap,adv20_cny=adv,status='normal',governance='unknown',source=f'AKShare/Eastmoney earnings and cash flow; {history_source} unadjusted bars; {quote_source} closing spot; PE=annual not TTM',pe=pe,pb=number(q['市净率']),fcf_yield=fcf,roe=ratio(f['净资产收益率']),revenue_yoy=ratio(f['营业总收入-同比增长']),profit_yoy=ratio(f['净利润-同比增长']),prior_profit_yoy=prior_growth))
         except Exception as e:
             if p.is_rate_limited(e):
                 raise
             failures.append({'code':c,'error':type(e).__name__+': '+str(e)[:180]})
             if len(failures)>=20 and not rows: raise RuntimeError('Repeated provider/schema failures; aborting')
     attempted=min(eligible,args.limit) if args.limit else eligible
-    meta={'provider':'akshare','version':getattr(ak,'__version__','unknown'),'as_of':str(asof),'annual_period':str(period),'quote_count':len(quotes),'quote_source':quote_source,'earnings_count':len(covered_quotes),'eligible_attempted':attempted,'normalized_rows':len(rows),'failures':failures,'partial':bool(args.limit),'note':'Current snapshot, 20 complete exchange sessions required; governance unknown; missing factors remain null'}
+    meta={'provider':'akshare','version':getattr(p.ak,'__version__','unknown'),'as_of':str(asof),'annual_period':str(period),'quote_count':len(quotes),'quote_source':quote_source,'history_source':history_source,'earnings_count':len(covered_quotes),'eligible_attempted':attempted,'normalized_rows':len(rows),'failures':failures,'partial':bool(args.limit),'note':'Current snapshot, 20 complete exchange sessions required; governance unknown; missing factors remain null'}
     path=Path(args.output);path.parent.mkdir(parents=True,exist_ok=True)
     meta_path=path.with_suffix('.meta.json');meta['incremental_stats']=dict(inc.stats);meta['status']='failed';atomic_json(meta,meta_path)
     if not rows or (not args.limit and (len(failures)/max(attempted,1)>args.max_failure_rate or len(rows)<args.min_rows)):

@@ -1,4 +1,4 @@
-import unittest,csv,json,sys,subprocess
+import unittest,csv,hashlib,json,sys,subprocess,tempfile
 from pathlib import Path
 from datetime import date
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -13,6 +13,25 @@ class Tests(unittest.TestCase):
   with (ROOT/'examples/demo.csv').open(encoding='utf-8') as f:self.rows=list(csv.DictReader(f))
  def test_demo(self):
   r=run(self.rows,self.cfg,self.asof);self.assertEqual(r['counts'],{'input':36,'valid':36,'signal':12,'selected':5}); self.assertTrue(all(x['research_status']=='needs_governance_verification' for x in r['selected']))
+ def test_akshare_partial_snapshots_cannot_enter_formal_ranking(self):
+  for source in ('AKShare/Eastmoney', 'AKShare: Eastmoney'):
+   with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    snapshot = root / 'sample.csv'
+    snapshot.write_text(f'ticker,source\nSZ.000333,{source}\n')
+    snapshot.with_suffix('.meta.json').write_text(json.dumps({
+     'provider': 'akshare', 'status': 'complete', 'partial': True,
+     'as_of': str(self.asof), 'input_sha256': hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+    }))
+    output = root / 'ranking'
+    result = subprocess.run([
+     sys.executable, str(ROOT / 'funnel.py'), '--input', str(snapshot),
+     '--config', str(ROOT / 'config.json'), '--as-of', str(self.asof), '--output', str(output),
+    ], capture_output=True, text=True)
+    self.assertNotEqual(result.returncode, 0)
+    self.assertIn('Incomplete, partial or mismatched AKShare snapshot', result.stderr)
+    self.assertFalse(output.exists())
+
  def test_future(self):
   self.rows[0]['filing_date']='2027-01-01';r=run(self.rows,self.cfg,self.asof);self.assertIn('future_or_invalid_dates',[x['reason'] for x in r['rejected']])
  def test_missing_liquidity(self):
