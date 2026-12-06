@@ -5,7 +5,6 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import pandas as pd
 from requests.exceptions import ConnectionError, Timeout
-from funnel import market_cap_in_range
 from incremental import IncrementalCache, atomic_json
 
 def number(x):
@@ -175,9 +174,7 @@ def collect_snapshot(args, p, asof, sessions, get_quotes, *, history_source="Eas
     fields='ticker issuer_id name market sector quote_date filing_date period_end market_cap_cny adv20_cny status governance source pe pb fcf_yield roe roic revenue_yoy profit_yoy net_cash_ratio leverage prior_profit_yoy coverage_count asset_discount event_score special_evidence'.split()
     for c,q in sorted(quotes.items()):
         cap=number(q['总市值']);amount=number(q['成交额']);name=str(q['名称'])
-        if not market_cap_in_range(cap, args.min_cap, args.max_cap):
-            continue
-        if amount is None or amount<=0 or 'ST' in name.upper() or '退' in name: continue
+        if cap is None or cap<args.min_cap or amount is None or amount<=0 or 'ST' in name.upper() or '退' in name: continue
         eligible+=1
         if args.limit and eligible>args.limit: break
         f=annual.get(c)
@@ -227,21 +224,12 @@ def main():
     import akshare as ak
     p=argparse.ArgumentParser()
     p.add_argument('--output',default='data/cn-akshare.csv');p.add_argument('--cache',default='data/akshare-cache')
-    config = json.loads(Path(__file__).with_name('config.json').read_text())
-    p.add_argument('--delay', type=float, default=1.0)
-    p.add_argument('--min-cap', type=float, default=config['min_market_cap_cny']['CN'])
-    p.add_argument('--max-cap', type=float, default=config.get('max_market_cap_cny', {}).get('CN'),
-                   help='Exclusive A-share market cap ceiling in CNY')
-    p.add_argument('--min-adv', type=float, default=config['min_adv20_cny']['CN'])
+    p.add_argument('--delay',type=float,default=1.0);p.add_argument('--min-cap',type=float,default=1e9);p.add_argument('--min-adv',type=float,default=5e6)
     p.add_argument('--min-universe',type=int,default=3000);p.add_argument('--min-rows',type=int,default=1000);p.add_argument('--max-failure-rate',type=float,default=.15)
     p.add_argument('--financial-ttl-days',type=int,default=14)
     p.add_argument('--force-refresh',action='store_true')
     p.add_argument('--limit',type=int,default=0,help='Explicit partial smoke test; never use for full-market rankings')
     a=p.parse_args()
-    if a.min_cap < 0 or not math.isfinite(a.min_cap) or (
-        a.max_cap is not None and (not math.isfinite(a.max_cap) or a.max_cap <= a.min_cap)
-    ):
-        p.error('invalid market cap range')
     if a.financial_ttl_days<1 or a.limit<0 or a.delay<0 or not 0<=a.max_failure_rate<1: p.error('invalid limits')
     atomic_json({'provider':'akshare','status':'running','partial':bool(a.limit)},Path(a.output).with_suffix('.meta.json'))
     run(a,ak)

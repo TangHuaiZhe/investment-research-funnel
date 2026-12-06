@@ -23,9 +23,6 @@ def n(v):
 def above(r,k,v): return r.get(k) is not None and r[k]>=v
 def below(r,k,v): return r.get(k) is not None and r[k]<=v
 def positive(r,k): return r.get(k) is not None and r[k]>0
-def market_cap_in_range(cap, minimum, maximum=None):
- return cap is not None and cap > 0 and cap >= minimum and (maximum is None or cap < maximum)
-
 def iso(v): return date.fromisoformat(v)
 def pct(values,x,direction):
  a=[v*direction for v in values]; x*=direction
@@ -43,9 +40,7 @@ def validate(row,cfg,asof):
  if r['status']!='normal': return r,'trading_or_listing_risk'
  if r['governance']=='fail': return r,'governance_risk'
  if r['governance'] not in {'pass','unknown'}: return r,'invalid_governance'
- market = r['market']
- max_cap = cfg.get('max_market_cap_cny', {}).get(market)
- if not market_cap_in_range(r['market_cap_cny'], cfg['min_market_cap_cny'][market], max_cap): return r,'size_or_missing'
+ if not above(r,'market_cap_cny',cfg['min_market_cap_cny'][r['market']]): return r,'size_or_missing'
  if not above(r,'adv20_cny',cfg['min_adv20_cny'][r['market']]): return r,'liquidity_or_missing'
  if r['sector'].lower() in FINANCIAL: return r,'sector_model_not_implemented'
  for k in ('pe','pb'):
