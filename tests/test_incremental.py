@@ -1,9 +1,12 @@
 import tempfile,unittest
 from datetime import date,timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 import pandas as pd
+from requests.exceptions import ConnectionError
 from incremental import IncrementalCache
-from fetch_akshare import history_stats,annual_cash
+from fetch_akshare import Provider,history_stats,annual_cash
 class Fake:
     def __init__(self,sessions):
         self.sessions=sessions;self.calls=[];self.fail=False
@@ -48,6 +51,49 @@ class IncrementalTests(unittest.TestCase):
         frame=pd.read_parquet(path);frame.drop(frame.index[-8]).to_parquet(path,index=False)
         self.c.history('000001',b,self.sessions,history_stats,10)
         self.assertEqual(self.c.stats['history_repairs'],1)
+    def test_history_switches_once_and_keeps_provider_caches_separate(self):
+        class RateLimitError(ConnectionError):
+            pass
+
+        previous, session = self.sessions[-2:]
+        self.c.history('000001', previous, self.sessions, history_stats, 10)
+        original = Path(self.tmp.name) / 'bars/000001.parquet'
+        original_bytes = original.read_bytes()
+        primary = Mock(side_effect=RateLimitError('limited'))
+        backup = Mock(return_value=pd.DataFrame({
+            'date': self.sessions[-32:],
+            'close': [10.0] * 32,
+            'amount': [250.0] * 32,
+            'volume': [500.0] * 32,
+        }))
+        ak = SimpleNamespace(RateLimitError=RateLimitError, stock_zh_a_hist_em=primary, stock_zh_a_hist_tx=backup)
+        cache = IncrementalCache(Provider(ak, self.tmp.name, delay=0), self.tmp.name)
+        for code in ('000001', '000002', '000001'):
+            bars = cache.history(code, session, self.sessions, history_stats, 10, backup_symbol='sz'+code)
+            self.assertEqual(history_stats(bars, session), (250.0, 10.0))
+        self.assertEqual(cache.history_source, 'Tencent')
+        self.assertEqual(cache.stats['history_source_switches'], 1)
+        primary.assert_called_once()
+        self.assertEqual(backup.call_count, 2)
+        self.assertEqual(backup.call_args_list[0].kwargs, {
+            'symbol': 'sz000001', 'adjust': '',
+            'start_date': self.sessions[-32].strftime('%Y%m%d'),
+            'end_date': session.strftime('%Y%m%d'),
+        })
+        self.assertEqual(original.read_bytes(), original_bytes)
+        self.assertTrue((Path(self.tmp.name) / 'bars-tencent/000001.parquet').exists())
+        self.assertEqual(cache.stats['history_cache_hit'], 1)
+
+    def test_incomplete_history_does_not_trigger_source_switch(self):
+        session = self.sessions[-1]
+        primary = Mock(return_value=pd.DataFrame({'日期': [session], '收盘': [10], '成交额': [100]}))
+        backup = Mock()
+        ak = SimpleNamespace(stock_zh_a_hist_em=primary, stock_zh_a_hist_tx=backup)
+        cache = IncrementalCache(Provider(ak, self.tmp.name, delay=0), self.tmp.name)
+        with self.assertRaisesRegex(ValueError, 'incomplete latest 20 exchange sessions'):
+            cache.history('000001', session, self.sessions, history_stats, 10, backup_symbol='sz000001')
+        backup.assert_not_called()
+
     def test_missing_session_rejected(self):
         b=self.sessions[-1];self.fake.sessions=[d for d in self.sessions if d!=self.sessions[-5]]
         with self.assertRaises(ValueError):self.c.history('000001',b,self.sessions,history_stats,10)

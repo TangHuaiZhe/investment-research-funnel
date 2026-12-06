@@ -4,6 +4,7 @@ from pathlib import Path
 import json,os,tempfile,time
 from collections import Counter
 import pandas as pd
+from requests.exceptions import ConnectionError, Timeout
 
 def atomic_frame(frame,path):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -39,9 +40,27 @@ class IncrementalCache:
     def __init__(self,provider,root,financial_ttl_days=14,force=False):
         self.provider=provider;self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.ttl=financial_ttl_days*86400;self.force=force;self.stats=Counter()
-    def history(self,code,session,sessions,stats,spot):
-        """Fetch only the missing tail + 2-session overlap. Repair incomplete windows."""
-        path=self.root/'bars'/f'{code}.parquet'
+        self.history_source = 'Eastmoney'
+
+    def history(self, code, session, sessions, stats, spot, *, backup_symbol=None):
+        if self.history_source == 'Eastmoney':
+            try:
+                return self._history(code, session, sessions, stats, spot)
+            except Exception as error:
+                if not backup_symbol or not callable(getattr(self.provider.ak, 'stock_zh_a_hist_tx', None)):
+                    raise
+                if not (isinstance(error, (ConnectionError, Timeout)) or self.provider.is_rate_limited(error)):
+                    raise
+                self.history_source = 'Tencent'
+                self.stats['history_source_switches'] += 1
+        if not backup_symbol:
+            raise ValueError('Tencent history requires an exchange-prefixed symbol')
+        return self._history(code, session, sessions, stats, spot, backup_symbol=backup_symbol)
+
+    def _history(self, code, session, sessions, stats, spot, *, backup_symbol=None):
+        """Extend one provider's cache with a two-session overlap or repair its full window."""
+        folder = 'bars-tencent' if backup_symbol else 'bars'
+        path=self.root/folder/f'{code}.parquet'
         expected=[d for d in sessions if d<=session][-32:]
         if len(expected)<20 or expected[-1]!=session:raise ValueError('insufficient trading calendar')
         start=expected[0]
@@ -69,8 +88,15 @@ class IncrementalCache:
             if previous:fetch_start=previous[max(0,len(previous)-2)]
         def fetch(begin):
             self.stats['history_requests']+=1
-            f=self.provider.call(['stock_zh_a_hist_em','stock_zh_a_hist'],symbol=code,period='daily',start_date=begin.strftime('%Y%m%d'),end_date=session.strftime('%Y%m%d'),adjust='')
-            return clean_bars(f,begin,session)
+            dates = {'start_date': begin.strftime('%Y%m%d'), 'end_date': session.strftime('%Y%m%d')}
+            if backup_symbol:
+                frame = self.provider.call(['stock_zh_a_hist_tx'], symbol=backup_symbol, adjust='', **dates)
+                # AKShare returns unadjusted closes and turnover amount in yuan.
+                frame = frame.rename(columns={'date': '日期', 'close': '收盘', 'amount': '成交额'})
+            else:
+                frame = self.provider.call(['stock_zh_a_hist_em', 'stock_zh_a_hist'],
+                                           symbol=code, period='daily', adjust='', **dates)
+            return clean_bars(frame,begin,session)
         fresh=fetch(fetch_start)
         merged=fresh if cached is None else pd.concat([cached,fresh],ignore_index=True).drop_duplicates('日期',keep='last').sort_values('日期')
         if not valid(merged) and fetch_start>start:

@@ -1,5 +1,6 @@
 """AKShare CN provider. Current snapshots only, not point-in-time backtests."""
 import argparse,csv,json,math,re,time,os,hashlib
+from collections import Counter
 from datetime import date,datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -150,7 +151,7 @@ def run(args,ak):
     collect_snapshot(args, p, asof, sessions, lambda: market_quotes(p))
 
 
-def collect_snapshot(args, p, asof, sessions, get_quotes, *, history_source="Eastmoney"):
+def collect_snapshot(args, p, asof, sessions, get_quotes):
     """Collect from an explicit quote snapshot after the caller establishes its session."""
     session = sessions[-1]
     inc=IncrementalCache(p,Path(args.cache)/'incremental',args.financial_ttl_days,args.force_refresh)
@@ -171,6 +172,7 @@ def collect_snapshot(args, p, asof, sessions, get_quotes, *, history_source="Eas
             f'Annual report coverage below threshold: {len(covered_quotes)}/{len(quotes)} quoted securities'
         )
     rows=[];failures=[];eligible=0
+    history_sources = Counter()
     fields='ticker issuer_id name market sector quote_date filing_date period_end market_cap_cny adv20_cny status governance source pe pb fcf_yield roe roic revenue_yoy profit_yoy net_cash_ratio leverage prior_profit_yoy coverage_count asset_discount event_score special_evidence'.split()
     for c,q in sorted(quotes.items()):
         cap=number(q['总市值']);amount=number(q['成交额']);name=str(q['名称'])
@@ -185,7 +187,7 @@ def collect_snapshot(args, p, asof, sessions, get_quotes, *, history_source="Eas
             sector=f['所处行业']
             if pd.isna(sector) or not str(sector).strip(): raise ValueError('missing sector')
             if any(k in str(sector) for k in ('银行','证券','保险','金融','信托')): continue
-            h=inc.history(c,session,sessions,history_stats,number(q['最新价']))
+            h=inc.history(c,session,sessions,history_stats,number(q['最新价']),backup_symbol=ex.lower()+c)
             hist=history_stats(h,session)
             if not hist: raise ValueError('insufficient current daily history')
             adv,close=hist; spot=number(q['最新价'])
@@ -201,14 +203,16 @@ def collect_snapshot(args, p, asof, sessions, get_quotes, *, history_source="Eas
             # Eastmoney dynamic PE is not TTM. Derive annual PE from disclosed annual net profit only if explicit field exists.
             profit=number(f.get('净利润-净利润'))
             pe=cap/profit if profit is not None and profit>0 else None
-            rows.append(dict(ticker=ex+'.'+c,issuer_id=ex+'.'+c,name=name,market='CN',sector=str(sector),quote_date=str(session),filing_date=str(max(ann,cfdate,prev_ann if prior_growth is not None else ann)),period_end=str(period),market_cap_cny=cap,adv20_cny=adv,status='normal',governance='unknown',source=f'AKShare/Eastmoney earnings and cash flow; {history_source} unadjusted bars; {quote_source} closing spot; PE=annual not TTM',pe=pe,pb=number(q['市净率']),fcf_yield=fcf,roe=ratio(f['净资产收益率']),revenue_yoy=ratio(f['营业总收入-同比增长']),profit_yoy=ratio(f['净利润-同比增长']),prior_profit_yoy=prior_growth))
+            history_sources[inc.history_source] += 1
+            rows.append(dict(ticker=ex+'.'+c,issuer_id=ex+'.'+c,name=name,market='CN',sector=str(sector),quote_date=str(session),filing_date=str(max(ann,cfdate,prev_ann if prior_growth is not None else ann)),period_end=str(period),market_cap_cny=cap,adv20_cny=adv,status='normal',governance='unknown',source=f'AKShare/Eastmoney earnings and cash flow; {inc.history_source} unadjusted bars; {quote_source} closing spot; PE=annual not TTM',pe=pe,pb=number(q['市净率']),fcf_yield=fcf,roe=ratio(f['净资产收益率']),revenue_yoy=ratio(f['营业总收入-同比增长']),profit_yoy=ratio(f['净利润-同比增长']),prior_profit_yoy=prior_growth))
         except Exception as e:
             if p.is_rate_limited(e):
                 raise
             failures.append({'code':c,'error':type(e).__name__+': '+str(e)[:180]})
             if len(failures)>=20 and not rows: raise RuntimeError('Repeated provider/schema failures; aborting')
     attempted=min(eligible,args.limit) if args.limit else eligible
-    meta={'provider':'akshare','version':getattr(p.ak,'__version__','unknown'),'as_of':str(asof),'annual_period':str(period),'quote_count':len(quotes),'quote_source':quote_source,'history_source':history_source,'earnings_count':len(covered_quotes),'eligible_attempted':attempted,'normalized_rows':len(rows),'failures':failures,'partial':bool(args.limit),'note':'Current snapshot, 20 complete exchange sessions required; governance unknown; missing factors remain null'}
+    history_source = next(iter(history_sources), None) if len(history_sources) <= 1 else 'mixed'
+    meta={'provider':'akshare','version':getattr(p.ak,'__version__','unknown'),'as_of':str(asof),'annual_period':str(period),'quote_count':len(quotes),'quote_source':quote_source,'history_source':history_source,'history_source_counts':dict(history_sources),'earnings_count':len(covered_quotes),'eligible_attempted':attempted,'normalized_rows':len(rows),'failures':failures,'partial':bool(args.limit),'note':'Current snapshot, 20 complete exchange sessions required; governance unknown; missing factors remain null'}
     path=Path(args.output);path.parent.mkdir(parents=True,exist_ok=True)
     meta_path=path.with_suffix('.meta.json');meta['incremental_stats']=dict(inc.stats);meta['status']='failed';atomic_json(meta,meta_path)
     if not rows or (not args.limit and (len(failures)/max(attempted,1)>args.max_failure_rate or len(rows)<args.min_rows)):
