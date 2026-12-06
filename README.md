@@ -33,7 +33,7 @@ bash scripts/scan_akshare.sh
 config.json 配置市值（A股10亿元、港股5亿元人民币等值、美股7亿元人民币等值）、流动性、同行样本数、最低得分65、队列15家、行业与策略限额、30天冷却。默认阈值未回测。输出 run.json（配置、输入哈希、候选与淘汰记录）、queue.csv、research_queue.md。--history 指定已完成研究的 issuer_id -> YYYY-MM-DD 映射；入队不代表研究完成。
 
 ## 深研衔接
-[deep-equity-research](https://github.com/TangHuaiZhe/deep-equity-research) 负责后续单公司深度研究。核对最新版本的实际接口后再执行；量化输出是财务预筛。使用 [投资研究初筛工作流](skills/investment-research-funnel/SKILL.md)，由 Codex 等具备资料检索能力的模型核对最新财务、行业和公司证据，再用 `review_queue.py` 生成深研队列。扫描命令本身不调用模型。
+[deep-equity-research](https://github.com/TangHuaiZhe/deep-equity-research) 负责后续单公司深度研究。核对最新版本的实际接口后再执行；量化输出是财务预筛。使用 [投资研究初筛工作流](.agents/skills/investment-research-funnel/SKILL.md)，由 Codex 等具备资料检索能力的模型核对最新财务、行业和公司证据，再用 `review_queue.py` 生成深研队列。扫描命令本身不调用模型。
 
 ## 路线图
 - v0.1：标准化筛选、可审计报告、合成测试。
