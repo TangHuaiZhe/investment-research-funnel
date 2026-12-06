@@ -21,7 +21,7 @@ bash scripts/scan_akshare.sh
 python fetch_akshare.py --force-refresh --output data/cn-akshare.csv
 ```
 
-默认财报刷新间隔14天，可用 --financial-ttl-days 调整。生产流程建议只使用脚本以统一 config.json 的市值与流动性阈值。
+默认财报刷新间隔14天，可用 --financial-ttl-days 调整。采集脚本和筛选引擎默认共用 config.json 的市值与流动性阈值。
 
 ## 仍存在的瓶颈
 

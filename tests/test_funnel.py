@@ -2,7 +2,7 @@ import unittest,csv,hashlib,json,sys,subprocess,tempfile
 from pathlib import Path
 from datetime import date
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from funnel import run,pct
+from funnel import run,pct,validate
 ROOT=Path(__file__).resolve().parents[1]
 class Tests(unittest.TestCase):
  @classmethod
@@ -31,6 +31,24 @@ class Tests(unittest.TestCase):
     self.assertNotEqual(result.returncode, 0)
     self.assertIn('Incomplete, partial or mismatched AKShare snapshot', result.stderr)
     self.assertFalse(output.exists())
+
+ def test_a_share_market_cap_range(self):
+  cases = [
+   ('CN', '0', 'size_or_missing'),
+   ('CN', '', 'missing_required'),
+   ('CN', '800000000', None),
+   ('CN', '19999999999', None),
+   ('CN', '20000000000', 'size_or_missing'),
+   ('CN', '20000000001', 'size_or_missing'),
+   ('HK', '499999999', 'size_or_missing'),
+   ('HK', '25000000000', None),
+   ('US', '699999999', 'size_or_missing'),
+   ('US', '25000000000', None),
+  ]
+  for market, cap, expected in cases:
+   with self.subTest(market=market, cap=cap):
+    row = dict(self.rows[0], market=market, market_cap_cny=cap)
+    self.assertEqual(validate(row, self.cfg, self.asof)[1], expected)
 
  def test_future(self):
   self.rows[0]['filing_date']='2027-01-01';r=run(self.rows,self.cfg,self.asof);self.assertIn('future_or_invalid_dates',[x['reason'] for x in r['rejected']])
