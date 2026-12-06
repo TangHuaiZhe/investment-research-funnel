@@ -1,0 +1,30 @@
+name: Research funnel CN scan
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 10 * * 1-5'
+permissions:
+  contents: read
+jobs:
+  scan:
+    if: ${{ vars.ENABLE_CN_SCAN == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -v
+      - run: pip install tushare
+      - run: python fetch_tushare.py --output data/cn.csv
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+      - run: python funnel.py --input data/cn.csv --as-of "$(TZ=Asia/Shanghai date +%F)" --output output
+      # Only publish derived reports if data-provider licensing permits sharing.
+      - uses: actions/upload-artifact@v4
+        if: ${{ vars.PUBLISH_CN_REPORT == 'true' }}
+        with:
+          name: research-queue-${{ github.run_id }}
+          path: output/research_queue.md
+          retention-days: 7
