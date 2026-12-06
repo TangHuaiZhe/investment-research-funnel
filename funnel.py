@@ -72,13 +72,20 @@ def run(rows,cfg,asof,history=None):
   hits.sort(key=lambda h:(-h['score'],h['strategy']))
   candidates.append({**r,'hits':hits,'score':hits[0]['score'],'strategy':hits[0]['strategy'],'research_status':'needs_governance_verification' if r['governance']=='unknown' else 'needs_primary_evidence','first_rejection':hits[0]['first_rejection']})
  candidates.sort(key=lambda r:(-r['score'],cfg['market_priority'].index(r['market']),r['ticker']))
+ for r in candidates:
+  last=history.get(r['issuer_id'])
+  r['in_cooldown']=bool(last and 0<=(asof-iso(last)).days<cfg['cooldown_days'])
+ selected=select_queue(candidates,cfg)
+ return {'as_of':str(asof),'counts':{'input':len(rows),'valid':len(valid),'signal':len(candidates),'selected':len(selected)},'selected':selected,'candidates':candidates,'rejected':rejects}
+
+def select_queue(candidates,cfg):
  selected=[]; sectors=Counter(); strategies=Counter(); issuers=set()
  for r in candidates:
-  group=(r['market'],r['sector']); last=history.get(r['issuer_id']); cooldown=last and 0<=(asof-iso(last)).days<cfg['cooldown_days']
-  if cooldown or r['issuer_id'] in issuers or sectors[group]>=cfg['max_per_sector_market'] or strategies[r['strategy']]>=cfg['max_per_strategy'] or len(selected)>=cfg['top_n']:
+  group=(r['market'],r['sector'])
+  if r['in_cooldown'] or r['issuer_id'] in issuers or sectors[group]>=cfg['max_per_sector_market'] or strategies[r['strategy']]>=cfg['max_per_strategy'] or len(selected)>=cfg['top_n']:
    r['queue_status']='deferred'; continue
   r['queue_status']='selected'; selected.append(r); issuers.add(r['issuer_id']); sectors[group]+=1; strategies[r['strategy']]+=1
- return {'as_of':str(asof),'counts':{'input':len(rows),'valid':len(valid),'signal':len(candidates),'selected':len(selected)},'selected':selected,'candidates':candidates,'rejected':rejects}
+ return selected
 
 def main():
  p=argparse.ArgumentParser(); p.add_argument('--input',required=True); p.add_argument('--as-of',required=True); p.add_argument('--config',default='config.json'); p.add_argument('--output',default='output'); p.add_argument('--history'); p.add_argument('--demo',action='store_true'); a=p.parse_args()
@@ -99,7 +106,7 @@ def main():
  cols=['ticker','name','market','sector','strategy','score','research_status','first_rejection','source','quote_date','filing_date','period_end']
  with (out/'queue.csv').open('w',encoding='utf-8-sig',newline='') as f:
   w=csv.DictWriter(f,fieldnames=cols,extrasaction='ignore'); w.writeheader(); w.writerows(result['selected'])
- lines=['# 投资研究候选队列',f'日期：{a.as_of} | '+('合成演示数据，不代表真实公司' if a.demo else '筛选信号，尚未核实原始披露，不构成买卖建议'),f"漏斗：{result['counts']}",'']
+ lines=['# 财务预筛候选队列',f'日期：{a.as_of} | '+('合成演示数据，不代表真实公司' if a.demo else '待行业与公司证据初审'),f"漏斗：{result['counts']}",'']
  for r in result['selected']:
   lines += [f"## {r['ticker']} {r['name']}",f"- 信号：{r['strategy']} / {r['score']}（同行百分位均值，不是预期收益率）",f"- 反证：{r['first_rejection']}",f"- 来源：{r['source']}；财报期 {r['period_end']}；公告日 {r['filing_date']}",'- 下一步：核对交易所公告、最近三年财报、现金流与股权治理；说明市场预期、估值区间及退出研究的条件。','- 对接 deep-equity-research：检查仓库最新版本后按其实际规范执行，不把筛选信号当作结论。','']
  (out/'research_queue.md').write_text('\n'.join(lines),encoding='utf-8')
