@@ -1,0 +1,29 @@
+import unittest,csv,json,sys,subprocess
+from pathlib import Path
+from datetime import date
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from funnel import run,pct
+ROOT=Path(__file__).resolve().parents[1]
+class Tests(unittest.TestCase):
+ @classmethod
+ def setUpClass(cls):
+  subprocess.run([sys.executable,str(ROOT/'examples/generate_demo.py')],check=True)
+ def setUp(self):
+  self.cfg=json.loads((ROOT/'config.json').read_text());self.asof=date(2026,12,6)
+  with (ROOT/'examples/demo.csv').open(encoding='utf-8') as f:self.rows=list(csv.DictReader(f))
+ def test_demo(self):
+  r=run(self.rows,self.cfg,self.asof);self.assertEqual(r['counts'],{'input':36,'valid':36,'signal':12,'selected':5}); self.assertTrue(all(x['research_status']=='needs_governance_verification' for x in r['selected']))
+ def test_future(self):
+  self.rows[0]['filing_date']='2027-01-01';r=run(self.rows,self.cfg,self.asof);self.assertIn('future_or_invalid_dates',[x['reason'] for x in r['rejected']])
+ def test_missing_liquidity(self):
+  self.rows[0]['adv20_cny']='';self.assertEqual(run(self.rows,self.cfg,self.asof)['counts']['valid'],35)
+ def test_duplicates(self):
+  self.rows.append(self.rows[0].copy());self.assertEqual(run(self.rows,self.cfg,self.asof)['counts']['valid'],35)
+ def test_cooldown(self):
+  r=run(self.rows,self.cfg,self.asof);first=r['selected'][0];rr=run(self.rows,self.cfg,self.asof,{first['issuer_id']:'2026-12-05'});self.assertNotIn(first['issuer_id'],[x['issuer_id'] for x in rr['selected']])
+ def test_peer_small(self):self.assertEqual(run(self.rows[:4],self.cfg,self.asof)['counts']['signal'],0)
+ def test_percentile(self):self.assertEqual(pct([1,2,3],1,-1),100*2.5/3)
+ def test_missing_metric(self):
+  for x in self.rows:x['fcf_yield']=''
+  self.assertEqual(run(self.rows,self.cfg,self.asof)['counts']['signal'],0)
+if __name__=='__main__':unittest.main()

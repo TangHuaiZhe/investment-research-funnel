@@ -1,0 +1,25 @@
+{
+  "min_market_cap_cny": {
+    "CN": 1000000000,
+    "HK": 500000000,
+    "US": 700000000
+  },
+  "min_adv20_cny": {
+    "CN": 5000000,
+    "HK": 1000000,
+    "US": 3500000
+  },
+  "max_quote_age_days": 7,
+  "max_financial_age_days": 460,
+  "min_peer_count": 5,
+  "top_n": 15,
+  "max_per_sector_market": 3,
+  "max_per_strategy": 5,
+  "cooldown_days": 30,
+  "min_score": 65,
+  "market_priority": [
+    "CN",
+    "HK",
+    "US"
+  ]
+}
