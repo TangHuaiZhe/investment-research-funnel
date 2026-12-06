@@ -14,7 +14,7 @@ python -m unittest discover -s tests -v
 ```sh
 python fetch_akshare.py --limit 30 --output data/smoke.csv
 ```
-小样本不用于全市场排序。成功后全量（首次每只股票历史行情和年报现金流请求较多，可能需要分次执行；缓存复用，默认限速）：
+小样本不用于全市场排序。成功后全量（首次每只股票历史行情和年报现金流请求较多，可能需要分次执行；缓存复用，默认限速；见 [增量更新机制](incremental-update.md)）：
 ```sh
 python fetch_akshare.py --output data/cn-akshare.csv
 ASOF=$(TZ=Asia/Shanghai date +%F)
@@ -22,7 +22,7 @@ python store.py --provider akshare --input data/cn-akshare.csv --as-of "$ASOF"
 python funnel.py --input data/cn-akshare.csv --as-of "$ASOF" --output output
 ```
 
-每次仅在采集成功后运行后续命令（自动化请使用 && 或 set -e）。采集后检查同名 .meta.json 的覆盖率和失败列表。适配器拒绝非交易日、盘中运行、行情与收盘价不一致、缺少公告日期、严重覆盖不足。净现金、ROIC、分析师覆盖率、事件、隐藏资产仍留空，当前只可能激活深度价值及周期反转策略；不使用猜测填补。PE 使用年度归母净利润口径（非 TTM，仍须核对字段语义），PB 来自现时行情，20个可观察日线成交额均值非严格交易所日历 ADV20，数据不适用于历史回测。财务披露和治理需原始公告复核。日期与接口格式需实际联调，代码对新旧历史行情函数名提供兼容。
+每次仅在采集成功后运行后续命令（自动化请使用 && 或 set -e）。采集后检查同名 .meta.json 的覆盖率和失败列表。适配器拒绝非交易日、盘中运行、行情与收盘价不一致、缺少公告日期、严重覆盖不足。净现金、ROIC、分析师覆盖率、事件、隐藏资产仍留空，当前只可能激活深度价值及周期反转策略；不使用猜测填补。PE 使用年度归母净利润口径（非 TTM，仍须核对字段语义），PB 来自现时行情，最近20个交易所交易日均须有完整有效日线，停牌或缺口证券排除，数据不适用于历史回测。财务披露和治理需原始公告复核。日期与接口格式需实际联调，代码对新旧历史行情函数名提供兼容。
 
 ## 补充来源（原始数据）
 ```sh

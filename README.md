@@ -12,7 +12,7 @@ python3 funnel.py --input examples/demo.csv --as-of 2026-12-06 --demo --output o
 
 ## 免费数据主路径
 
-AKShare（A股）为主，BaoStock / yfinance / SEC EDGAR 为补充，DuckDB + Parquet 本地存储，Tushare 可选。见 [免费数据接入文档](docs/free-data.md)。
+AKShare（A股）为主，BaoStock / yfinance / SEC EDGAR 为补充，DuckDB + Parquet 本地存储，Tushare 可选。见 [免费数据接入文档](docs/free-data.md) 与 [增量更新机制](docs/incremental-update.md)。
 
 ```sh
 pip install -r requirements-data.txt

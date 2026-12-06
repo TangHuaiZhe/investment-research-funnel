@@ -11,7 +11,8 @@ def ingest(source,db,root,asof,provider,allow_partial=False):
     meta_path=source.with_suffix('.meta.json')
     if provider=='akshare':
         meta=json.loads(meta_path.read_text())
-        if meta['provider']!=provider or meta['as_of']!=asof: raise ValueError('metadata mismatch')
+        if meta.get('provider')!=provider or meta.get('as_of')!=asof or meta.get('status')!='complete': raise ValueError('metadata mismatch or incomplete scan')
+        if meta.get('input_sha256')!=hashlib.sha256(source.read_bytes()).hexdigest(): raise ValueError('snapshot hash mismatch')
         if meta['partial'] and not allow_partial: raise ValueError('partial snapshot prohibited')
     digest=hashlib.sha256(source.read_bytes()).hexdigest()
     folder=root/provider/asof;folder.mkdir(parents=True,exist_ok=True);db.parent.mkdir(parents=True,exist_ok=True)

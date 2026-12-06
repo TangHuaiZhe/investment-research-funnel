@@ -1,9 +1,10 @@
 """AKShare CN provider. Current snapshots only, not point-in-time backtests."""
-import argparse,csv,json,math,re,time,os
+import argparse,csv,json,math,re,time,os,hashlib
 from datetime import date,datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import pandas as pd
+from incremental import IncrementalCache, atomic_json
 
 def number(x):
     try:
@@ -108,11 +109,12 @@ def run(args,ak):
     sessions=sorted({day(d) for d in cal['trade_date'] if day(d) and day(d)<=asof})
     if not sessions or sessions[-1]!=asof: raise RuntimeError('Not a current CN trading day; refusing to stamp stale spot data')
     session=sessions[-1]
+    inc=IncrementalCache(p,Path(args.cache)/'incremental',args.financial_ttl_days,args.force_refresh)
     year=asof.year-1 if (asof.month,asof.day)>=(5,1) else asof.year-2
     period=date(year,12,31); prior=date(year-1,12,31)
     cols=['股票代码','所处行业','最新公告日期','净资产收益率','营业总收入-同比增长','净利润-同比增长']
     def earnings(per):
-        df=p.call(['stock_yjbb_em','stock_zh_a_yjbb_em'],cache_key=f'earnings-{per}',ttl=86400,date=per.strftime('%Y%m%d'))
+        df=p.call(['stock_yjbb_em','stock_zh_a_yjbb_em'],cache_key=f'earnings-{per}',ttl=86400 if per==period else 86400*14,date=per.strftime('%Y%m%d'))
         return index_rows(required(df,cols),'股票代码')
     annual=earnings(period); previous=earnings(prior)
     if len(annual)<args.min_universe: raise RuntimeError('Annual report coverage below threshold')
@@ -135,14 +137,13 @@ def run(args,ak):
             sector=f['所处行业']
             if pd.isna(sector) or not str(sector).strip(): raise ValueError('missing sector')
             if any(k in str(sector) for k in ('银行','证券','保险','金融','信托')): continue
-            h=p.call(['stock_zh_a_hist_em','stock_zh_a_hist'],cache_key=f'hist-{c}-{session}',ttl=86400*2,symbol=c,period='daily',start_date=(session-timedelta(days=50)).strftime('%Y%m%d'),end_date=session.strftime('%Y%m%d'),adjust='')
+            h=inc.history(c,session,sessions,history_stats,number(q['最新价']))
             hist=history_stats(h,session)
             if not hist: raise ValueError('insufficient current daily history')
             adv,close=hist; spot=number(q['最新价'])
             if close is None or spot is None or abs(close-spot)>.011: raise ValueError('spot/date mismatch')
             if adv<args.min_adv: continue
-            cash=p.call(['stock_cash_flow_sheet_by_report_em'],cache_key=f'cash-{c}',ttl=86400*7,symbol=ex+c)
-            cf=annual_cash(cash,period,asof)
+            cf=inc.cash(ex+c,period,asof,ann,annual_cash)
             if not cf: raise ValueError('missing dated annual cash flow')
             cfdate,cfrow=cf; fcf=fcf_yield(cfrow['NETCASH_OPERATE'],cfrow['CONSTRUCT_LONG_ASSET'],cap)
             if fcf is None: raise ValueError('unusable cash flow')
@@ -157,15 +158,16 @@ def run(args,ak):
             failures.append({'code':c,'error':type(e).__name__+': '+str(e)[:180]})
             if len(failures)>=20 and not rows: raise RuntimeError('Repeated provider/schema failures; aborting')
     attempted=min(eligible,args.limit) if args.limit else eligible
-    meta={'provider':'akshare','version':getattr(ak,'__version__','unknown'),'as_of':str(asof),'annual_period':str(period),'quote_count':len(quotes),'earnings_count':len(annual),'eligible_attempted':attempted,'normalized_rows':len(rows),'failures':failures,'partial':bool(args.limit),'note':'Current snapshot, 20 observed trading bars; governance unknown; missing factors remain null'}
+    meta={'provider':'akshare','version':getattr(ak,'__version__','unknown'),'as_of':str(asof),'annual_period':str(period),'quote_count':len(quotes),'earnings_count':len(annual),'eligible_attempted':attempted,'normalized_rows':len(rows),'failures':failures,'partial':bool(args.limit),'note':'Current snapshot, 20 complete exchange sessions required; governance unknown; missing factors remain null'}
     path=Path(args.output);path.parent.mkdir(parents=True,exist_ok=True)
-    meta_path=path.with_suffix('.meta.json');meta_path.write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8')
+    meta_path=path.with_suffix('.meta.json');meta['incremental_stats']=dict(inc.stats);meta['status']='failed';atomic_json(meta,meta_path)
     if not rows or (not args.limit and (len(failures)/max(attempted,1)>args.max_failure_rate or len(rows)<args.min_rows)):
         raise RuntimeError('Coverage gate failed; inspect metadata; no new CSV produced')
     tmp=path.with_suffix('.tmp')
     with tmp.open('w',encoding='utf-8',newline='') as f:
         w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
     tmp.replace(path)
+    meta['status']='complete';meta['input_sha256']=hashlib.sha256(path.read_bytes()).hexdigest();atomic_json(meta,meta_path)
     print(json.dumps({k:v for k,v in meta.items() if k!='failures'},ensure_ascii=False))
 
 def main():
@@ -174,8 +176,11 @@ def main():
     p.add_argument('--output',default='data/cn-akshare.csv');p.add_argument('--cache',default='data/akshare-cache')
     p.add_argument('--delay',type=float,default=1.0);p.add_argument('--min-cap',type=float,default=1e9);p.add_argument('--min-adv',type=float,default=5e6)
     p.add_argument('--min-universe',type=int,default=3000);p.add_argument('--min-rows',type=int,default=1000);p.add_argument('--max-failure-rate',type=float,default=.15)
+    p.add_argument('--financial-ttl-days',type=int,default=14)
+    p.add_argument('--force-refresh',action='store_true')
     p.add_argument('--limit',type=int,default=0,help='Explicit partial smoke test; never use for full-market rankings')
     a=p.parse_args()
-    if a.limit<0 or a.delay<0 or not 0<=a.max_failure_rate<1: p.error('invalid limits')
+    if a.financial_ttl_days<1 or a.limit<0 or a.delay<0 or not 0<=a.max_failure_rate<1: p.error('invalid limits')
+    atomic_json({'provider':'akshare','status':'running','partial':bool(a.limit)},Path(a.output).with_suffix('.meta.json'))
     run(a,ak)
 if __name__=='__main__':main()
