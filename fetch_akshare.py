@@ -96,6 +96,7 @@ class Provider:
                 return frame
             except Exception:
                 if attempt==2: raise
+                time.sleep(5 * (attempt+1))
 
 def run(args,ak):
     today=datetime.now(ZoneInfo('Asia/Shanghai'))
@@ -171,7 +172,7 @@ def main():
     import akshare as ak
     p=argparse.ArgumentParser()
     p.add_argument('--output',default='data/cn-akshare.csv');p.add_argument('--cache',default='data/akshare-cache')
-    p.add_argument('--delay',type=float,default=.4);p.add_argument('--min-cap',type=float,default=1e9);p.add_argument('--min-adv',type=float,default=5e6)
+    p.add_argument('--delay',type=float,default=1.0);p.add_argument('--min-cap',type=float,default=1e9);p.add_argument('--min-adv',type=float,default=5e6)
     p.add_argument('--min-universe',type=int,default=3000);p.add_argument('--min-rows',type=int,default=1000);p.add_argument('--max-failure-rate',type=float,default=.15)
     p.add_argument('--limit',type=int,default=0,help='Explicit partial smoke test; never use for full-market rankings')
     a=p.parse_args()
