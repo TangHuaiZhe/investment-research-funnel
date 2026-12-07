@@ -41,6 +41,14 @@ config.json 配置市值（A股10亿元、港股5亿元人民币等值、美股7
 ## 深研衔接
 [deep-equity-research](https://github.com/TangHuaiZhe/deep-equity-research) 负责后续单公司深度研究。核对最新版本的实际接口后再执行；量化输出是财务预筛。使用 [投资研究初筛工作流](.agents/skills/investment-research-funnel/SKILL.md)，由 Codex 等具备资料检索能力的模型核对最新财务、行业和公司证据，再用 `review_queue.py` 生成深研队列。扫描命令本身不调用模型。
 
+`research_backlog.py` 将已通过证据审查的队列交给个股深研。重复导入同一日期的同一队列时复用已有状态。逐家按原队列顺序领取，开始前检查近期研究记录，交付后登记事实底稿和报告。
+
+```sh
+python3 research_backlog.py --db data/research-backlog.sqlite enqueue --queue reviewed_queue.json
+python3 research_backlog.py --db data/research-backlog.sqlite claim
+python3 research_backlog.py --db data/research-backlog.sqlite list
+```
+
 ## 路线图
 - v0.1：标准化筛选、可审计报告、合成测试。
 - v0.2：AKShare 主路径、DuckDB/Parquet、补充数据源、覆盖率验证与真实数据联调。
