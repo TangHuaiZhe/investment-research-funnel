@@ -1,8 +1,6 @@
 name: Research funnel CN scan
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '30 10 * * 1-5'
 permissions:
   contents: read
 jobs:

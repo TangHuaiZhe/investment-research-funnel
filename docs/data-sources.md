@@ -20,4 +20,4 @@ python funnel.py --input data/cn.csv --as-of "$(TZ=Asia/Shanghai date +%F)" --ou
 - Variable: ENABLE_CN_SCAN=true
 - Variable: PUBLISH_CN_REPORT=true（可选，仅在数据许可允许公开衍生报告时开启）
 
-工作日北京时间18:30触发，节假日可能重复扫描，GitHub 可能延迟。先通过 workflow_dispatch 手动验证。默认不上传真实候选或原始数据。公开仓库中的 CI 日志和可下载 artifact 应视为可公开内容。禁止把个人持仓或凭据放进仓库。未实现历史队列持久化、港美股适配器、自动深研或回测。
+本机负责工作日定时扫描。此处保留需授权的手动入口，通过 workflow_dispatch 可验证旧数据源。默认不上传真实候选或原始数据。公开仓库中的 CI 日志和可下载 artifact 应视为可公开内容。禁止把个人持仓或凭据放进仓库。未实现历史队列持久化、港美股适配器、自动深研或回测。

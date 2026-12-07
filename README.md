@@ -23,6 +23,12 @@ python fetch_akshare.py --limit 30 --output data/smoke.csv
 bash scripts/scan_akshare.sh
 ```
 
+## 本机收盘后扫描
+
+在 A 股交易日北京时间 16:00 后执行 `bash scripts/scan_after_close.sh`。需要使用已安装 `requirements-data.txt` 的 Python，可通过 `SCAN_PYTHON` 指定。扫描用带时间戳的当日报价核验收盘日期，补齐历史日线和统一季度口径，结果保存到 `data/after-close/<日期>/rolling-run.json`。失败时同一天重试可复用已完成的取数阶段。非交易日只检查日历。
+
+使用项目技能审查滚动候选并保存初审队列。GitHub 的 Tushare 工作流保留手动入口，本机承担定时扫描。
+
 ## 策略
 深度价值、优质复利、净现金、冷门优质、周期反转、资产折价、特殊事件、成长拐点。各策略独立门槛、同行百分位等权评分；采用最高符合条件的分数。分数不是预期收益率。银行、证券、保险、REIT 暂需专用模型，低覆盖并不代表隐形冠军。
 
